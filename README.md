@@ -23,6 +23,8 @@ Connect a browser dedicated to the Skill. A request replaces any draft in the si
 
 Use providers only when your account terms permit browser automation. OpenAI's consumer terms prohibit programmatic extraction of output. Google prohibits automated access that conflicts with its machine-readable instructions, and Gemini's `robots.txt` excludes `/app/` and `/chat/`. See [OpenAI Terms of Use](https://openai.com/policies/terms-of-use/), [Google Terms of Service](https://policies.google.com/terms?hl=en), and [Gemini robots.txt](https://gemini.google.com/robots.txt).
 
+Providers may restrict or suspend accounts for automation that violates their terms. Changes to a provider's website or access controls can interrupt the Skill until its adapter is updated.
+
 The calling agent compares common ground, disagreements, and useful points unique to one answer, then explains the implications for the user. This borrows the side-by-side source view of [Panelize](https://github.com/Manho/Panelize) and the final synthesis of [LLM Council](https://github.com/karpathy/llm-council). Each selected website receives the original question once.
 
 ## Maintain providers
