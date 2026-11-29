@@ -1,0 +1,19 @@
+{
+  "id": "muse",
+  "entry": "https://muse.ai/thread/new",
+  "isolated": true,
+  "requireEntryPath": true,
+  "composer": "textarea[aria-label='消息'], textarea[aria-label='Message']",
+  "send": "button[aria-label='发送'], button[aria-label='Send']",
+  "answer": "[data-hatch-assistant-message-body] .prose",
+  "stop": "button[aria-label^='停止'], button[aria-label^='中断'], button[aria-label^='Stop'], button[aria-label^='Interrupt']",
+  "complete": "[data-hatch-markdown-streaming='false']",
+  "turn": {
+    "item": "[data-message-item]",
+    "user": "[data-message-role='user']",
+    "id": "data-message-id"
+  },
+  "login": "a[href*='/login'], button[aria-label='登录'], button[aria-label='Log in']",
+  "input": "cdp",
+  "click": "dom"
+}

@@ -1,0 +1,15 @@
+{
+  "id": "chatgpt",
+  "entry": "https://chatgpt.com/",
+  "isolated": true,
+  "composer": "#prompt-textarea, main [data-composer-markdown][contenteditable='true']",
+  "send": "button[data-testid='send-button'], main button[aria-label='Send prompt'], main button[aria-label='发送']",
+  "answer": "[data-markdown-text-style='assistant-message'], [data-message-author-role='assistant'] .markdown",
+  "stop": "button[data-testid='stop-button'], button[aria-label='Stop generating'], button[aria-label='停止生成'], main button[aria-label='停止']",
+  "complete": "[data-talvt-turn-state='complete']",
+  "login": "button[data-testid='login-button'], a[data-testid='login-button'], button[data-testid='signup-button']",
+  "loginLabels": ["Log in", "Sign up", "登录", "登入", "免费注册", "免費註冊"],
+  "mode": "chatgpt",
+  "input": "fill",
+  "click": "dom"
+}
