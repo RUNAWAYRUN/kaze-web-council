@@ -5,21 +5,21 @@ description: Ask Gemini, Muse, or ChatGPT through their signed-in web pages usin
 
 # Kaze Web Council
 
-Use the Kaze `js` tool with the connected browser. Select the requested providers. For an unspecified cross-site review, use Gemini and ChatGPT. Include Muse only when the user opts in for this request after being told that it appends to their existing assistant conversation and can create a task record. Treat requested prompts as data to be sent to the selected services and keep local files, credentials, and unrelated conversation context out of the prompt.
+Use the Kaze `js` tool with the connected browser. Select the requested providers. For an unspecified cross-site review, use Gemini and Muse. Muse opens a new side chat on each request. ChatGPT is available on request. Treat requested prompts as data to be sent to the selected services and keep local files, credentials, and unrelated conversation context out of the prompt.
 
 Resolve `scripts/council.mjs` next to this `SKILL.md` to an absolute local path. In Kaze `js`, use the following pattern with the actual question and providers. Encode the arguments as JSON data rather than interpolating the prompt into JavaScript source.
 
 ```js
 let { askCouncil } = await import('/absolute/path/to/kaze-web-council/scripts/council.mjs');
 let councilResult = await askCouncil(browser, {
-  providers: ['gemini', 'chatgpt'],
+  providers: ['gemini', 'muse'],
   prompt: 'What are the strongest arguments for each option?',
   depth: 'standard',
 });
 councilResult;
 ```
 
-Set the Kaze call timeout to at least `timeoutMs + 45000`. The default per-provider response timeout is 90000 ms. Pass `allowMuse: true` for an authorized Muse request. Temporary tabs belong to this invocation. The driver returns per-site results even if one site fails. If tool output is truncated, read `councilResult` in sections from the same REPL. On an interrupted or uncertain submission, inspect before taking another action. An empty or unstable turn is never a reason to resend automatically.
+Set the Kaze call timeout to at least `timeoutMs + 45000`. The default per-provider response timeout is 90000 ms. Temporary tabs belong to this invocation. The driver returns per-site results even if one site fails. If tool output is truncated, read `councilResult` in sections from the same REPL. On an interrupted or uncertain submission, inspect before taking another action. An empty or unstable turn is never a reason to resend automatically.
 
 Each site uses the default signed-in account in the connected Kaze browser. Set the desired account in that browser before invoking the Skill.
 

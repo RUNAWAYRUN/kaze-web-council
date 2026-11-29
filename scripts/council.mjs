@@ -69,7 +69,8 @@ function inspectPage({ provider, turn }) {
   };
 }
 
-function clickUniqueSend(selector) {
+function clickUniqueSend({ selector, entry }) {
+  if (entry && `${location.origin}${location.pathname}` !== entry) return false;
   const buttons = [...document.querySelectorAll(selector)].filter(button =>
     button.getClientRects().length && getComputedStyle(button).visibility === 'visible');
   if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') {
@@ -106,8 +107,17 @@ async function verifyOrigin(tab, provider) {
   }
 }
 
+async function verifyEntry(tab, provider) {
+  const current = new URL(await tab.url());
+  const entry = new URL(provider.entry);
+  if (current.origin !== entry.origin) throw new Error('The site redirected to a different origin. Check sign-in.');
+  if (provider.requireEntryPath && current.pathname !== entry.pathname) {
+    throw new Error('The new conversation page is unavailable. Nothing was submitted.');
+  }
+}
+
 async function sendPrompt(tab, provider, prompt) {
-  await verifyOrigin(tab, provider);
+  await verifyEntry(tab, provider);
   const anchor = await readState(tab, provider);
   if (anchor.login) throw new Error('Complete sign-in in the Kaze browser.');
   if (!anchor.writable) throw new Error('The expected composer is unavailable. Check sign-in and the page layout.');
@@ -122,8 +132,8 @@ async function sendPrompt(tab, provider, prompt) {
   } else {
     await tab.act({ action: 'fill', target: composer, value: prompt, timeoutMs: 4_000 });
   }
-  await verifyOrigin(tab, provider);
   const prepared = await readState(tab, provider);
+  await verifyEntry(tab, provider);
   const answersChanged = !provider.turn && (prepared.count !== anchor.count || prepared.tail !== anchor.tail);
   if (prepared.draft !== prompt || !prepared.sendReady || prepared.stop || answersChanged) {
     throw new Error('The draft or conversation changed before submission.');
@@ -163,7 +173,10 @@ async function askProvider(browser, provider, prompt, depth, timeoutMs, submitSe
       const prepared = await sendPrompt(tab, provider, prompt);
       sendStarted = true;
       if (provider.click === 'dom') {
-        const clicked = await tab.evaluate(clickUniqueSend, { arg: provider.send, timeoutMs: 4_000 });
+        const entry = provider.requireEntryPath ? new URL(provider.entry) : null;
+        const clicked = await tab.evaluate(clickUniqueSend, {
+          arg: { selector: provider.send, entry: entry && `${entry.origin}${entry.pathname}` }, timeoutMs: 4_000,
+        });
         if (!clicked) {
           sendStarted = false;
           throw new Error('The send button was unavailable.');

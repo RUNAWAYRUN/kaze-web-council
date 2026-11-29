@@ -39,14 +39,41 @@ test('an explicit completion marker still needs a new, stable reply', () => {
   assert.equal(observeTurn(anchor, pending, sample, 2400).confirmed, true);
 });
 
-test('Muse opt-in and unknown IDs cannot open tabs', async () => {
+test('unknown provider IDs cannot open tabs', async () => {
   const opened = [];
   const browser = { tabs: { new: async url => { opened.push(url); } } };
-  const rows = await askCouncil(browser, { providers: ['muse', '../other'], prompt: 'test' });
+  const rows = await askCouncil(browser, { providers: ['../other'], prompt: 'test' });
   assert.deepEqual(opened, []);
-  assert.equal(rows.length, 2);
-  assert.match(rows[0].reason, /existing assistant conversation/);
-  assert.match(rows[1].reason, /configuration/);
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].reason, /configuration/);
+});
+
+test('Muse opens a new side chat and does not send if redirected to the main chat', async () => {
+  const opened = [];
+  let pageReads = 0;
+  let clicks = 0;
+  let inserted = '';
+  const browser = { tabs: { new: async url => {
+    opened.push(url);
+    return {
+      url: async () => pageReads >= 2 ? 'https://muse.ai/' : url,
+      expect: async () => {},
+      act: async () => {},
+      cdp: { send: async (_command, { text }) => { inserted = text; } },
+      evaluate: async predicate => {
+        if (predicate.name === 'clickUniqueSend') clicks += 1;
+        pageReads += 1;
+        return { writable: true, draft: inserted, sendReady: true, count: 0, tail: '' };
+      },
+      close: async () => {},
+    };
+  } } };
+  const [row] = await askCouncil(browser, { providers: ['muse'], prompt: 'test' });
+  assert.deepEqual(opened, ['https://muse.ai/thread/new']);
+  assert.equal(inserted, 'test');
+  assert.equal(clicks, 0);
+  assert.equal(row.status, 'failed');
+  assert.match(row.reason, /new conversation page is unavailable/);
 });
 
 test('overlapping calls to the same site are rejected until its active call settles', async () => {

@@ -1,7 +1,8 @@
 {
   "id": "muse",
-  "entry": "https://muse.ai/",
-  "isolated": false,
+  "entry": "https://muse.ai/thread/new",
+  "isolated": true,
+  "requireEntryPath": true,
   "composer": "textarea[aria-label='消息'], textarea[aria-label='Message']",
   "send": "button[aria-label='发送'], button[aria-label='Send']",
   "answer": "[data-hatch-assistant-message-body] .prose",
@@ -14,6 +15,5 @@
   },
   "login": "a[href*='/login'], button[aria-label='登录'], button[aria-label='Log in']",
   "input": "cdp",
-  "click": "dom",
-  "consent": "Muse appends to the existing assistant conversation and may create a task record."
+  "click": "dom"
 }

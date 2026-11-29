@@ -17,7 +17,7 @@ Open a new Codex session and use `$kaze-web-council`. Sign in manually in the co
 
 ## Run a review
 
-Try “Use `$kaze-web-council` to ask Gemini and ChatGPT what would change their recommendation between these two options.” To consult Muse as well, request it for that run. Muse appends to your existing assistant conversation and can create a task record even for a text-only request.
+Try “Use `$kaze-web-council` to compare the risks of these two options.” Unspecified reviews use Gemini and Muse. Muse creates a separate side chat for each request and does not send to the main conversation. You can also request ChatGPT or name just one site.
 
 Connect a browser dedicated to the Skill. A request replaces any draft in the site composer with the current question. Codex chooses a thinking preset for the question and reports the settings each site's UI exposes. A provider that times out or fails appears with its reason, and the other answers remain available. If submission is uncertain, open the site's conversation and check it before asking again.
 
