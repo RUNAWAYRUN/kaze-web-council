@@ -218,3 +218,15 @@ test('an unsafe job id is refused before anything is written', async t => {
     /Invalid job id/,
   );
 });
+
+test('JSON records that resemble a missing entry are not rerun', async t => {
+  const stateDir = await workspace(t);
+  const jobsDir = join(stateDir, 'jobs');
+  await mkdir(jobsDir, { recursive: true });
+  const job = { id: 'bad-record', prompt: 'q', providers: ['gemini'], stateDir };
+  const ask = () => { throw new Error('the existing record must prevent execution'); };
+  for (const stored of ['null', '{"state":"missing"}']) {
+    await writeFile(join(jobsDir, 'bad-record.json'), stored);
+    assert.equal((await runJob({}, job, { ask })).state, 'unknown');
+  }
+});
