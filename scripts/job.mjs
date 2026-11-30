@@ -70,6 +70,33 @@ async function waitForRecord(path, waitMs, pollMs) {
   }
 }
 
+async function withReapLock(lockDir, fn) {
+  const reapDir = `${lockDir}.reap`;
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      await mkdir(reapDir);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const current = await stat(reapDir).catch(() => null);
+    if (!current) continue;
+    if (Date.now() - current.mtimeMs > 30_000) {
+      await rm(reapDir, { recursive: true, force: true }).catch(() => null);
+      continue;
+    }
+    if (Date.now() >= deadline) return false;
+    await sleep(20);
+  }
+  try {
+    await fn();
+    return true;
+  } finally {
+    await rm(reapDir, { recursive: true, force: true }).catch(() => null);
+  }
+}
+
 async function acquireLock(lockDir, { waitMs, staleMs, pollMs, token }) {
   const deadline = Date.now() + waitMs;
   for (;;) {
@@ -87,7 +114,15 @@ async function acquireLock(lockDir, { waitMs, staleMs, pollMs, token }) {
     if (!current) continue;
     const stale = Date.now() - current.mtimeMs > staleMs;
     if (owner ? !processAlive(owner.pid) : stale) {
-      await rm(lockDir, { recursive: true, force: true }).catch(() => null);
+      await withReapLock(lockDir, async () => {
+        const latestOwner = await readOwner(lockDir);
+        const latest = await stat(lockDir).catch(() => null);
+        if (!latest) return;
+        const stillStale = latestOwner
+          ? !processAlive(latestOwner.pid)
+          : Date.now() - latest.mtimeMs > staleMs;
+        if (stillStale) await rm(lockDir, { recursive: true, force: true }).catch(() => null);
+      });
       continue;
     }
     if (Date.now() >= deadline) return false;
@@ -111,6 +146,10 @@ function problemWith(record, fingerprint, base) {
     return record.fingerprint
       ? { ...base, state: 'conflict', reason: 'This job id was already used with different request parameters.' }
       : { ...base, state: 'unknown', reason: 'The stored job record has no request fingerprint and was not reused.' };
+  }
+  const states = new Set(['started', ...settled]);
+  if (!states.has(record.state)) {
+    return { ...base, state: 'unknown', reason: 'The stored job record has an unrecognized state and was not reused.' };
   }
   return settled.has(record.state) ? record : null;
 }

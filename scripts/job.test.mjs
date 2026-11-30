@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -165,6 +165,50 @@ test('a live owner keeps its lock past the stale threshold', async t => {
   assert.equal(calls, 0);
   assert.equal(result.state, 'busy');
   assert.equal((await stat(lockDir)).isDirectory(), true, 'the live owner lock was deleted');
+});
+
+test('two reclaimers of a stale lock do not both run', async t => {
+  const stateDir = await workspace(t);
+  const lockDir = join(stateDir, 'locks', 'run.lock');
+  await mkdir(lockDir, { recursive: true });
+  await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: 999_999, token: 'dead' }));
+  const old = new Date(Date.now() - 3_600_000);
+  await utimes(lockDir, old, old);
+  let active = 0;
+  let maxActive = 0;
+  const ask = async (_browser, { prompt }) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await sleep(60);
+    active -= 1;
+    return reply('gemini', prompt);
+  };
+  const job = id => ({ id, prompt: id, providers: ['gemini'], stateDir, waitMs: 5_000 });
+  const results = await Promise.all([
+    runJob({}, job('reap-1'), { ask, pollMs: 10 }),
+    runJob({}, job('reap-2'), { ask, pollMs: 10 }),
+  ]);
+
+  assert.equal(maxActive, 1);
+  assert.deepEqual(results.map(result => result.state), ['done', 'done']);
+});
+
+test('a record with an unrecognized state is not run again', async t => {
+  const stateDir = await workspace(t);
+  let calls = 0;
+  const ask = async (_browser, { prompt }) => { calls += 1; return reply('gemini', prompt); };
+  const job = { id: 'weird-1', prompt: 'q', providers: ['gemini'], stateDir, waitMs: 1_000 };
+  const first = await runJob({}, job, { ask, pollMs: 10 });
+  assert.equal(first.state, 'done');
+
+  const recordPath = join(stateDir, 'jobs', 'weird-1.json');
+  const record = JSON.parse(await readFile(recordPath, 'utf8'));
+  record.state = 'paused';
+  await writeFile(recordPath, JSON.stringify(record));
+
+  const second = await runJob({}, job, { ask, pollMs: 10 });
+  assert.equal(second.state, 'unknown');
+  assert.equal(calls, 1);
 });
 
 test('an unsafe job id is refused before anything is written', async t => {
