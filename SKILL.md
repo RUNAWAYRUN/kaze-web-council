@@ -20,6 +20,8 @@ let councilResult = await askCouncil(browser, {
 councilResult;
 ```
 
+For repeated or concurrent requests — for example a seat that receives messages — call `runJob` from `scripts/job.mjs` instead. It keys the run by a stable id (normally the message id), returns a stored result for a repeated id, serializes different jobs with a machine-wide lock, and reports an earlier run that never finished as `unknown` without resending it. Pass `allowMuse: true` for the default two-site review.
+
 Keep the per-provider timeout within the Kaze tool's call budget, leaving time for page load, model selection, and cleanup. Some hosts cut off a tool call at about 50 seconds. Start with a 30-second response timeout on those hosts. For slower presets, a single-site call reduces setup time, but can still hit the host limit. Temporary tabs belong to this invocation. The driver returns per-site results when it finishes, including failures. On an interrupted or uncertain submission, inspect before taking another action. An empty or unstable turn is never a reason to resend automatically.
 
 Each site uses the default signed-in account in the connected Kaze browser. Set the desired account in that browser before invoking the Skill.

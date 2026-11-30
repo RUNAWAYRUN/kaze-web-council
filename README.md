@@ -27,6 +27,26 @@ Providers may restrict or suspend accounts for automation that violates their te
 
 The calling agent compares common ground, disagreements, and useful points unique to one answer, then explains the implications for the user. This borrows the side-by-side source view of [Panelize](https://github.com/Manho/Panelize) and the final synthesis of [LLM Council](https://github.com/karpathy/llm-council). Each selected website receives the original question once.
 
+## Run a repeatable job
+
+When the same request can arrive twice, or two callers can share one browser (for example a seat that forwards messages), call `runJob` from `scripts/job.mjs` instead of `askCouncil` directly. It keys the run by a stable id — normally the message id — and stores the result under `~/.cache/kaze-web-council/jobs/` (`KAZE_COUNCIL_STATE_DIR` overrides the root).
+
+```js
+let { runJob } = await import('/absolute/path/to/kaze-web-council/scripts/job.mjs');
+let jobResult = await runJob(browser, {
+  id: 'meeting-2026-11-30',
+  prompt: 'Should agents get write access?',
+  providers: ['gemini', 'muse'],
+  depth: 'quick',
+  allowMuse: true,
+  timeoutMs: 60_000,
+  waitMs: 180_000,
+});
+jobResult;
+```
+
+A repeated id returns the stored result instead of running again. Different ids are serialized by a machine-wide lock, so both callers can share one browser. A job that started but never finished is reported as `unknown` and is never retried automatically: its submission state is unknowable, and a resend could post the question twice. Test it with `node --test scripts/*.test.mjs`.
+
 ## Maintain providers
 
 The shared Kaze driver loads one configuration file per site. Run `node --test scripts/*.test.mjs` with Node.js 22 or 24. These tests use browser doubles and require no signed-in account or real messages. GitHub Actions runs the same suite on pull requests. See [provider maintenance](references/providers.md) for the configuration fields and [contributing](CONTRIBUTING.md) for review and release practices.
