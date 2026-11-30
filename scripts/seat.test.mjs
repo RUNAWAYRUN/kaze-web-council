@@ -24,6 +24,18 @@ test('the configured channel and its threads are allowed', () => {
   assert.equal(routeAllowed('#reviews-old:11223344', ['#reviews']), false);
 });
 
+test('direct messages route only for configured peers', () => {
+  assert.equal(routeAllowed('dm:@alice', ['#reviews'], ['@alice']), true);
+  assert.equal(routeAllowed('dm:@alice:11223344', ['#reviews'], ['@alice']), true);
+  assert.equal(routeAllowed('dm:@alice~human', ['#reviews'], ['@alice']), true);
+  assert.equal(routeAllowed('dm:@alice~agent', ['#reviews'], ['@alice~agent']), true);
+  assert.equal(routeAllowed('dm:@alice', ['#reviews']), false);
+  assert.equal(routeAllowed('dm:@bob', ['#reviews'], ['@alice']), false);
+  assert.equal(routeAllowed('dm:@alice:#12', ['#reviews'], ['@alice']), false);
+  assert.equal(routeAllowed('dm:@alice', ['#alice'], ['@alice']), true);
+  assert.equal(routeAllowed('#reviews', ['#reviews'], ['@alice']), true);
+});
+
 test('inbox parsing preserves a multiline request and its thread', () => {
   const [message] = parseMessages('[target=#reviews:11223344 msg=00445566 time=2026-11-30 03:15:13Z type=human] @tester: @Council Please review\n  │ next line');
   assert.equal(message.target, '#reviews:11223344');
