@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -128,6 +128,14 @@ async function put(path, record) {
   await rename(temporary, path);
 }
 
+async function audit(settings, entry) {
+  try {
+    await appendFile(join(settings.state, 'audit.log'), `${new Date().toISOString()} ${entry}\n`, { mode: 0o600 });
+  } catch {
+    console.error('Cannot append to the audit log.');
+  }
+}
+
 async function cycle(settings, handle) {
   const inbox = await runRaft(settings, ['inbox', 'check']);
   const targets = new Set(Array.from(inbox.matchAll(/read: raft inbox read --target "([^"]+)"/gu), match => match[1]));
@@ -176,6 +184,8 @@ async function cycle(settings, handle) {
       record.state = 'ready';
       delete record.prompt;
       await put(path, record);
+      const sites = (result.rows ?? []).map(row => `${row.provider}:${row.status}`).join(',') || '-';
+      await audit(settings, `review ${id} ${record.target} ${result.state} ${sites}`);
     }
     if (record.state !== 'ready') continue;
     record.state = 'sending';
@@ -183,9 +193,15 @@ async function cycle(settings, handle) {
     try {
       await runRaft(settings, ['message', 'send', '--target', record.target], record.reply);
       await put(path, { id, target: record.target, state: 'done' });
+      await audit(settings, `delivered ${id} ${record.target}`);
     } catch (error) {
-      if (error.message === 'SEND_HELD_AS_DRAFT') await put(path, { ...record, state: 'ready' });
-      else console.error(`Review ${id} before resending its Raft reply. Delivery is unconfirmed.`);
+      if (error.message === 'SEND_HELD_AS_DRAFT') {
+        await put(path, { ...record, state: 'ready' });
+        await audit(settings, `held ${id} ${record.target}`);
+      } else {
+        console.error(`Review ${id} before resending its Raft reply. Delivery is unconfirmed.`);
+        await audit(settings, `unconfirmed ${id} ${record.target}`);
+      }
     }
   }
 }
