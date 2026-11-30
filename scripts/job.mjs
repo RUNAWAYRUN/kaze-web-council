@@ -8,6 +8,7 @@ import { askCouncil } from './council.mjs';
 const schema = 'kaze-web-council.job.v1';
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const settled = new Set(['done', 'failed', 'unknown']);
+const missingRecord = Symbol('missing job record');
 
 function resolveStateDir(explicit) {
   return explicit || process.env.KAZE_COUNCIL_STATE_DIR || join(homedir(), '.cache', 'kaze-web-council');
@@ -44,11 +45,14 @@ async function readRecord(path) {
   try {
     raw = await readFile(path, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') return { state: 'missing' };
+    if (error.code === 'ENOENT') return missingRecord;
     return { state: 'unreadable', reason: `The stored job record could not be read (${error.code || error.message}).` };
   }
   try {
-    return JSON.parse(raw);
+    const record = JSON.parse(raw);
+    return record && typeof record === 'object' && !Array.isArray(record)
+      ? record
+      : { state: 'unreadable', reason: 'The stored job record does not contain a job object.' };
   } catch {
     return { state: 'unreadable', reason: 'The stored job record is not valid JSON.' };
   }
@@ -64,7 +68,7 @@ async function waitForRecord(path, waitMs, pollMs) {
   const deadline = Date.now() + waitMs;
   for (;;) {
     const record = await readRecord(path);
-    if (settled.has(record.state)) return record;
+    if (record !== missingRecord && settled.has(record.state)) return record;
     if (Date.now() >= deadline) return null;
     await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
   }
@@ -192,7 +196,7 @@ export async function runJob(browser, job, deps = {}) {
   };
 
   const existing = await readRecord(recordPath);
-  if (existing.state !== 'missing') {
+  if (existing !== missingRecord) {
     const problem = problemWith(existing, base.fingerprint, base);
     if (problem) return problem;
     if (existing.state === 'started') {
@@ -222,7 +226,7 @@ export async function runJob(browser, job, deps = {}) {
 
   try {
     const again = await readRecord(recordPath);
-    if (again.state !== 'missing') {
+    if (again !== missingRecord) {
       const problem = problemWith(again, base.fingerprint, base);
       if (problem) return problem;
       if (again.state === 'started') {
