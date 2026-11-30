@@ -45,7 +45,7 @@ let jobResult = await runJob(browser, {
 jobResult;
 ```
 
-A repeated id returns the stored result instead of running again. Different ids are serialized by a machine-wide lock, so both callers can share one browser. A job that started but never finished is reported as `unknown` and is never retried automatically: its submission state is unknowable, and a resend could post the question twice. Test it with `node --test scripts/*.test.mjs`.
+Use one id per question. A repeated id with the same parameters returns the stored result instead of running again; the same id with different parameters is reported as a conflict and is not run. Different ids are serialized by a machine-wide lock, so both callers can share one browser. A job that started but never finished is reported as `unknown` and is never retried automatically: its submission state is unknowable, and a resend could post the question twice. A record that cannot be read is treated the same way, never as a fresh job. Test it with `node --test scripts/*.test.mjs`.
 
 ## Maintain providers
 

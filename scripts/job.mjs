@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { askCouncil } from './council.mjs';
@@ -17,11 +17,40 @@ function digest(text) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-async function readRecord(path) {
+function fingerprintOf({ prompt, providers, depth, allowMuse }) {
+  return digest(JSON.stringify({ prompt, providers: [...providers].sort(), depth, allowMuse }));
+}
+
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    return JSON.parse(await readFile(path, 'utf8'));
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+async function readOwner(lockDir) {
+  try {
+    return JSON.parse(await readFile(join(lockDir, 'owner.json'), 'utf8'));
   } catch {
     return null;
+  }
+}
+
+async function readRecord(path) {
+  let raw;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { state: 'missing' };
+    return { state: 'unreadable', reason: `The stored job record could not be read (${error.code || error.message}).` };
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { state: 'unreadable', reason: 'The stored job record is not valid JSON.' };
   }
 }
 
@@ -35,25 +64,29 @@ async function waitForRecord(path, waitMs, pollMs) {
   const deadline = Date.now() + waitMs;
   for (;;) {
     const record = await readRecord(path);
-    if (record && settled.has(record.state)) return record;
+    if (settled.has(record.state)) return record;
     if (Date.now() >= deadline) return null;
     await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
   }
 }
 
-async function acquireLock(lockDir, { waitMs, staleMs, pollMs }) {
+async function acquireLock(lockDir, { waitMs, staleMs, pollMs, token }) {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       await mkdir(lockDir);
-      await writeFile(join(lockDir, 'owner'), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), { mode: 0o600 });
+      await writeFile(join(lockDir, 'owner.json'), JSON.stringify({
+        pid: process.pid, token, host: hostname(), at: new Date().toISOString(),
+      }), { mode: 0o600 });
       return true;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
+    const owner = await readOwner(lockDir);
     const current = await stat(lockDir).catch(() => null);
     if (!current) continue;
-    if (Date.now() - current.mtimeMs > staleMs) {
+    const stale = Date.now() - current.mtimeMs > staleMs;
+    if (owner ? !processAlive(owner.pid) : stale) {
       await rm(lockDir, { recursive: true, force: true }).catch(() => null);
       continue;
     }
@@ -62,12 +95,33 @@ async function acquireLock(lockDir, { waitMs, staleMs, pollMs }) {
   }
 }
 
+async function releaseLock(lockDir, token) {
+  const owner = await readOwner(lockDir);
+  if (owner?.token !== token) return;
+  await rm(join(lockDir, 'owner.json'), { force: true }).catch(() => null);
+  await rm(lockDir, { recursive: true, force: true }).catch(() => null);
+}
+
+function problemWith(record, fingerprint, base) {
+  if (record.state === 'unreadable') return { ...base, state: 'unknown', reason: record.reason };
+  if (record.schema !== schema) {
+    return { ...base, state: 'unknown', reason: 'The stored job record has an unknown schema and was not reused.' };
+  }
+  if (record.fingerprint !== fingerprint) {
+    return record.fingerprint
+      ? { ...base, state: 'conflict', reason: 'This job id was already used with different request parameters.' }
+      : { ...base, state: 'unknown', reason: 'The stored job record has no request fingerprint and was not reused.' };
+  }
+  return settled.has(record.state) ? record : null;
+}
+
 /**
  * Run one council review under a machine-wide lock, keyed by a stable job id
- * (normally the Raft message id). A settled job is returned from disk instead
- * of running again; a job whose earlier run started but never finished is
- * reported as `unknown` and never retried automatically, because its
- * submission state is not knowable.
+ * (normally the Raft message id). A settled job with the same request returns
+ * its stored result instead of running again; the same id with different
+ * parameters is a conflict. A job that started but never finished is reported
+ * as `unknown` and never retried automatically, because its submission state
+ * is not knowable.
  */
 export async function runJob(browser, job, deps = {}) {
   const { ask = askCouncil, pollMs = 500 } = deps;
@@ -92,34 +146,50 @@ export async function runJob(browser, job, deps = {}) {
   await mkdir(jobsDir, { recursive: true });
   await mkdir(join(stateDir, 'locks'), { recursive: true });
 
-  const base = { schema, id: job.id, prompt, promptSha256: digest(prompt), providers, depth, allowMuse };
+  const base = {
+    schema, id: job.id, prompt, promptSha256: digest(prompt),
+    fingerprint: fingerprintOf({ prompt, providers, depth, allowMuse }),
+    providers, depth, allowMuse,
+  };
 
   const existing = await readRecord(recordPath);
-  if (existing && settled.has(existing.state)) return existing;
-  if (existing?.state === 'started') {
-    const started = Date.parse(existing.startedAt);
-    if (!Number.isFinite(started) || Date.now() - started > staleMs) {
-      const unknown = {
-        ...base, state: 'unknown', finishedAt: new Date().toISOString(),
-        reason: 'An earlier run started but never finished; it was not retried automatically.',
-      };
-      await writeRecord(recordPath, unknown);
-      return unknown;
+  if (existing.state !== 'missing') {
+    const problem = problemWith(existing, base.fingerprint, base);
+    if (problem) return problem;
+    if (existing.state === 'started') {
+      const started = Date.parse(existing.startedAt);
+      if (!Number.isFinite(started) || Date.now() - started > staleMs) {
+        const unknown = {
+          ...base, state: 'unknown', finishedAt: new Date().toISOString(),
+          reason: 'An earlier run started but never finished; it was not retried automatically.',
+        };
+        await writeRecord(recordPath, unknown);
+        return unknown;
+      }
+      const settledRecord = await waitForRecord(recordPath, waitMs, pollMs);
+      if (settledRecord) return settledRecord;
+      return { ...base, state: 'busy', reason: 'Another run of this job is still in progress.' };
     }
-    const settledRecord = await waitForRecord(recordPath, waitMs, pollMs);
-    if (settledRecord) return settledRecord;
-    return { ...base, state: 'busy', reason: 'Another run of this job is still in progress.' };
   }
 
-  const locked = await acquireLock(lockDir, { waitMs, staleMs, pollMs });
+  const token = randomUUID();
+  const locked = await acquireLock(lockDir, { waitMs, staleMs, pollMs, token });
   if (!locked) return { ...base, state: 'busy', reason: 'Another council job is still running on this machine.' };
+
+  const heartbeat = setInterval(() => {
+    utimes(lockDir, new Date(), new Date()).catch(() => null);
+  }, Math.max(1_000, Math.min(30_000, Math.floor(staleMs / 6))));
+  heartbeat.unref?.();
 
   try {
     const again = await readRecord(recordPath);
-    if (again && settled.has(again.state)) return again;
-    if (again?.state === 'started') {
-      return await waitForRecord(recordPath, waitMs, pollMs)
-        ?? { ...base, state: 'busy', reason: 'Another run of this job is still in progress.' };
+    if (again.state !== 'missing') {
+      const problem = problemWith(again, base.fingerprint, base);
+      if (problem) return problem;
+      if (again.state === 'started') {
+        return await waitForRecord(recordPath, waitMs, pollMs)
+          ?? { ...base, state: 'busy', reason: 'Another run of this job is still in progress.' };
+      }
     }
 
     const record = { ...base, state: 'started', startedAt: new Date().toISOString() };
@@ -141,6 +211,7 @@ export async function runJob(browser, job, deps = {}) {
     await writeRecord(recordPath, finished);
     return finished;
   } finally {
-    await rm(lockDir, { recursive: true, force: true }).catch(() => null);
+    clearInterval(heartbeat);
+    await releaseLock(lockDir, token);
   }
 }
