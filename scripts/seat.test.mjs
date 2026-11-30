@@ -85,4 +85,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   assert.match(calls[0], /The approved question/u);
   assert.doesNotMatch(calls[0], /passing/u);
   assert.equal((await readFile(replyLog, 'utf8')).match(/Sample result/gu).length, 2);
+  const auditLog = (await readFile(join(state, 'audit.log'), 'utf8')).trim().split('\n');
+  assert.equal(auditLog.length, 3);
+  assert.match(auditLog[0], new RegExp(`review ${id} ${target} done gemini:confirmed$`, 'u'));
+  assert.match(auditLog[1], new RegExp(`held ${id} ${target}$`, 'u'));
+  assert.match(auditLog[2], new RegExp(`delivered ${id} ${target}$`, 'u'));
+  assert.doesNotMatch(auditLog.join('\n'), /The approved question/u);
 });
