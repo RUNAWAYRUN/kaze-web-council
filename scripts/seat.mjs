@@ -18,7 +18,12 @@ export function extractRequest(body, handle) {
   return rest.trimStart().replace(/^[:：]/u, '').trim();
 }
 
-export function routeAllowed(target, channels) {
+export function routeAllowed(target, channels, peers = []) {
+  if (target.startsWith('dm:')) {
+    const [peer, thread, extra] = target.slice(3).split(':');
+    const known = peers.some(entry => peer === entry || peer.replace(/~(?:human|agent)$/iu, '') === entry);
+    return known && extra === undefined && (thread === undefined || /^[\da-f]{8}$/i.test(thread));
+  }
   const [channel, thread, extra] = target.split(':');
   return channels.includes(channel) && extra === undefined && (thread === undefined || /^[\da-f]{8}$/i.test(thread));
 }
@@ -45,12 +50,16 @@ function config() {
   const env = process.env;
   const { COUNCIL_RAFT_BIN: raft, COUNCIL_RAFT_PROFILE: profile, COUNCIL_AGENT_ID: agentId } = env;
   const channels = (env.COUNCIL_CHANNELS ?? '').split(',').map(channel => channel.trim()).filter(Boolean);
-  if (!raft || !isAbsolute(raft) || !profile || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(agentId ?? '') || !channels.length || channels.some(channel => !/^#[^:\s]+$/u.test(channel))) {
-    throw new Error('Set COUNCIL_RAFT_BIN (absolute standalone CLI path), COUNCIL_RAFT_PROFILE, COUNCIL_AGENT_ID and COUNCIL_CHANNELS.');
+  const peers = (env.COUNCIL_DM_PEERS ?? '').split(',').map(peer => peer.trim()).filter(Boolean);
+  if (!raft || !isAbsolute(raft) || !profile || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(agentId ?? '')
+    || (!channels.length && !peers.length)
+    || channels.some(channel => !/^#[^:\s]+$/u.test(channel))
+    || peers.some(peer => !/^@[^\s:]+$/u.test(peer))) {
+    throw new Error('Set COUNCIL_RAFT_BIN (absolute standalone CLI path), COUNCIL_RAFT_PROFILE, COUNCIL_AGENT_ID and COUNCIL_CHANNELS, and optionally COUNCIL_DM_PEERS.');
   }
   const kaze = env.COUNCIL_KAZE_MCP ?? join(homedir(), 'Library', 'Application Support', 'Kite', 'bin', 'kaze-mcp');
   const state = resolve(env.COUNCIL_SEAT_STATE_DIR ?? join(homedir(), '.local', 'state', 'kaze-web-council', agentId));
-  return { raft, profile, agentId, channels, kaze, state };
+  return { raft, profile, agentId, channels, peers, kaze, state };
 }
 
 function runRaft(settings, args, input = '') {
@@ -132,7 +141,7 @@ async function cycle(settings, handle) {
   const inbox = await runRaft(settings, ['inbox', 'check']);
   const targets = new Set(Array.from(inbox.matchAll(/read: raft inbox read --target "([^"]+)"/gu), match => match[1]));
   for (const target of targets) {
-    if (!routeAllowed(target, settings.channels)) continue;
+    if (!routeAllowed(target, settings.channels, settings.peers)) continue;
     const page = await runRaft(settings, ['inbox', 'read', '--target', target]);
     for (const message of parseMessages(page)) {
       if (message.target !== target || !messageId.test(message.id) || !['human', 'agent'].includes(message.type)) continue;
@@ -157,7 +166,7 @@ async function cycle(settings, handle) {
       console.error(`Cannot read the local record for ${id}.`);
       continue;
     }
-    if (record?.id !== id || typeof record.target !== 'string' || !routeAllowed(record.target, settings.channels)) continue;
+    if (record?.id !== id || typeof record.target !== 'string' || !routeAllowed(record.target, settings.channels, settings.peers)) continue;
     if (['queued', 'ready'].includes(record.state)) pending.push({ path, record });
   }
   pending.sort((left, right) => String(left.record.time).localeCompare(String(right.record.time)));
